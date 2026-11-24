@@ -1,0 +1,2 @@
+official_rb2 python -m relgnn_gap.official_eval --dataset rel-stack --task user-badge --label rb2
+relarena python -m relgnn_gap.eval_checkpoint --dataset rel-stack --task user-badge

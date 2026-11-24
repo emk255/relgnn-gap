@@ -1,0 +1,1 @@
+relarena python -m relgnn_gap.run --variant DIAG --dataset rel-stack --task user-badge --seed 0

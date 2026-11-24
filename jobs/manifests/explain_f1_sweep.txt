@@ -1,0 +1,4 @@
+relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --n 100 --k 5,10,20,50 --explainers random,gnnexplainer,occlusion,occlusion_signed --tag sweep_default
+relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --n 100 --k 5,10,20,50 --explainers gnnexplainer --epochs 500 --tag sweep_ep500
+relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --n 100 --k 5,10,20,50 --explainers gnnexplainer --gnnexp-lr 0.1 --tag sweep_lr0.1
+relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --n 100 --k 5,10,20,50 --explainers gnnexplainer,occlusion_signed --focus phenomenon --tag sweep_phenomenon

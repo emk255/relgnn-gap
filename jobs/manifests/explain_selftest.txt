@@ -1,0 +1,1 @@
+relarena python -m relgnn_gap.explain.selftest --dataset rel-f1 --task driver-dnf --n 3
