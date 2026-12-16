@@ -1,2 +1,0 @@
-relarena python -m relgnn_gap.explain.selftest --dataset rel-f1 --task driver-dnf --n 3
-relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --limit 10 --gnnexp-seeds 1,2 --tag smoke --force

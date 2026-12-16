@@ -1,8 +1,0 @@
-relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --gnnexp-seeds 1,2 --shard 0 --num-shards 8
-relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --gnnexp-seeds 1,2 --shard 1 --num-shards 8
-relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --gnnexp-seeds 1,2 --shard 2 --num-shards 8
-relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --gnnexp-seeds 1,2 --shard 3 --num-shards 8
-relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --gnnexp-seeds 1,2 --shard 4 --num-shards 8
-relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --gnnexp-seeds 1,2 --shard 5 --num-shards 8
-relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --gnnexp-seeds 1,2 --shard 6 --num-shards 8
-relarena python -m relgnn_gap.explain.run --dataset rel-f1 --task driver-dnf --gnnexp-seeds 1,2 --shard 7 --num-shards 8

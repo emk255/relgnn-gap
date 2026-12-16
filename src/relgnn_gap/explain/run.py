@@ -6,7 +6,8 @@
 
 Outputs under $RESULTS/EXPLAIN/<dataset>__<task>/ (per shard):
   entities_s<i>.csv   row, label, batched / single-subgraph probability, outcome, subgraph size
-  fidelity_s<i>.csv   one row per entity x explainer x unit (edge | link) x k x nature (hard | soft)
+  fidelity_s<i>.csv   one row per entity x explainer x unit (edge | link) x k x nature (hard | soft);
+                      GNNExplainer variants also get unit=kept (links with mask > 0.5, k recorded as 0)
                       with p_full, p_S (explanation only), p_out (explanation removed)
   masks_s<i>.pt       per entity: stripped subgraph, column names, every explainer's scores
   run_s<i>.json       threshold tau (F1-optimal on outer val), config, timings
@@ -27,28 +28,10 @@ import torch
 from relgnn_gap.explain import context as C
 from relgnn_gap.explain import masks as M
 from relgnn_gap.explain import subgraph as S
+from relgnn_gap.explain.subgraph import link_index  # noqa: F401  (re-exported)
 from relgnn_gap.explain.explainers import EXPLAINERS
 from relgnn_gap.explain.load import DROP_RELATIONS, load_checkpoint_model
 from relgnn_gap.explain.metrics import per_entity_fidelity, summarize
-
-
-def link_index(batch, ets) -> tuple[dict[tuple, torch.Tensor], int]:
-    """Map every directed edge to a foreign-key link id: (A, f2p_x, B)[a, b] and
-    (B, rev_f2p_x, A)[b, a] are the same link (row a references row b)."""
-    keys: dict[tuple, int] = {}
-    out = {}
-    for et in ets:
-        s, rel, d = et
-        ei = batch[et].edge_index.cpu()
-        if rel.startswith("rev_"):
-            canon, a, b = (d, rel[4:], s), ei[1], ei[0]
-        else:
-            canon, a, b = (s, rel, d), ei[0], ei[1]
-        ids = torch.empty(ei.size(1), dtype=torch.long)
-        for j, (x, y) in enumerate(zip(a.tolist(), b.tolist())):
-            ids[j] = keys.setdefault((canon, x, y), len(keys))
-        out[et] = ids
-    return out, len(keys)
 
 
 def _flatten(scores: dict[tuple, torch.Tensor], ets):
@@ -71,6 +54,14 @@ def transform(scores, batch, ets, unit: str, k: int, links):
         return flat.bool(), flat
     rng = (flat.max() - flat.min()).clamp_min(1e-12)
     norm = (flat - flat.min()) / rng  # GraphFramEx `clean`: min-max normalization
+    if unit == "kept":  # GNNExplainer's own choice: every FK link whose mask is above 0.5 (k ignored)
+        lid, n_links = links
+        lid_flat = _flatten(lid, ets).long()
+        lscore = torch.full((n_links,), -float("inf")).scatter_reduce(0, lid_flat, flat, "amax")
+        lnorm = torch.zeros(n_links).scatter_reduce(0, lid_flat, norm, "amax", include_self=False)
+        keep = (lscore > 0.5)[lid_flat]
+        w = torch.where(keep, lnorm[lid_flat], torch.zeros_like(norm))
+        return keep, w
     if unit == "edge":
         order = torch.argsort(flat, descending=True, stable=True)
         keep = torch.zeros_like(flat, dtype=torch.bool)
@@ -168,7 +159,7 @@ def main(argv=None) -> int:
         t0 = time.time()
         with torch.no_grad():
             p_full = float(torch.sigmoid(M.logit(model, batch, ent)))
-        ets = M.used_edge_types(model, batch)
+        ets = M.used_edge_types(model, batch, ent)
         n_e = sum(batch[et].edge_index.size(1) for et in ets)
         y = int(y_test[r])
         yhat = int(p_full >= tau)
@@ -195,8 +186,8 @@ def main(argv=None) -> int:
             ex = EXPLAINERS[name](model, batch, ent, ets, names, target=target, epochs=a.epochs, seed=a.seed,
                                    lr=a.gnnexp_lr)
             rec["expl"][name] = {"edge": ex.edge, "col": ex.col, "seconds": ex.seconds, "info": ex.info}
-            for unit in units:
-                for k in ks:
+            for unit in units + (["kept"] if name.startswith("gnnexplainer") else []):
+                for k in ([0] if unit == "kept" else ks):
                     keep, w = transform(ex.edge, batch, ets, unit, k, links)
                     for nature in natures:
                         pS, pO = evaluate(model, batch, ent, ets, keep, w, nature)
@@ -204,10 +195,11 @@ def main(argv=None) -> int:
                                          "n_kept_edges": int(keep.sum()), "p_full": p_full, "p_S": pS,
                                          "p_out": pO, "y": y, "outcome": erow["outcome"],
                                          "seconds": ex.seconds})
-        for s in extra_seeds:
-            ex = EXPLAINERS["gnnexplainer"](model, batch, ent, ets, names, target=target, epochs=a.epochs, seed=s,
-                                         lr=a.gnnexp_lr)
-            rec["expl"][f"gnnexplainer@seed{s}"] = {"edge": ex.edge, "col": ex.col, "seconds": ex.seconds}
+        for gname in [n for n in names_x if n.startswith("gnnexplainer") and not n.endswith("_basic")]:
+            for s in extra_seeds:
+                ex = EXPLAINERS[gname](model, batch, ent, ets, names, target=target, epochs=a.epochs, seed=s,
+                                       lr=a.gnnexp_lr)
+                rec["expl"][f"{gname}@seed{s}"] = {"edge": ex.edge, "col": ex.col, "seconds": ex.seconds}
         store.append(rec)
         print(f"  [{i}] row {r} {erow['outcome']} p={p_full:.3f} edges={n_e} links={links[1]} "
               f"({time.time() - t0:.1f}s)", flush=True)

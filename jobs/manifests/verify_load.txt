@@ -1,2 +1,0 @@
-relarena python -m relgnn_gap.eval_checkpoint --dataset rel-f1 --task driver-dnf --force --out-root $SCR/verify_load
-relarena python -m relgnn_gap.eval_checkpoint --dataset rel-stack --task user-badge --drop-relation AcceptedAnswerId --force --out-root $SCR/verify_load

@@ -1,19 +1,17 @@
-"""Run one RelArena experiment for the gap decomposition and write its CSV.
+"""Train RelGNN inside RelArena (Table 1, "Trained by us" columns) and write its CSV.
 
 Variants:
-  D      stock relgnn-es, RelArena's registered search space, --n-trials (default 10)
-  C1     stock relgnn-es, authors' per-task config only (batch fixed at 512)
-  C2     relgnn-es-patched, authors' per-task config incl. batch_size
-  FIXED  stock or patched relgnn-es on a config given by --config-json (E refit)
-  DIAG   relgnn-es-patched with --config-json or the RelArena default, per-epoch log
+  C1  relgnn-es on the authors' per-task config (RelArena keeps batch size at 512)
+  D   relgnn-es with RelArena's search: the default config plus --n-trials sampled
+      configs, selected by validation score ("Search tuned" = selected row,
+      "Search default" = config_tag == "default")
 
-Output: $RESULTS/<variant>/<dataset>__<task>/seed<k>[_tag].csv (skipped if present).
+Output: $RESULTS/<variant>/<dataset>__<task>/seed<k>.csv (skipped if present).
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import platform
 import sys
@@ -25,11 +23,15 @@ def _meta(args: argparse.Namespace) -> dict:
     import importlib.metadata
     import torch
 
-    sha_file = Path(__file__).resolve().parents[2] / ".gitsha"
+    import subprocess
+
+    repo = Path(__file__).resolve().parents[2]
+    sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"],
+                         capture_output=True, text=True).stdout.strip()
     return {
         "variant": args.variant,
         "tag": args.tag or "",
-        "code_sha": sha_file.read_text().strip() if sha_file.exists() else "unknown",
+        "code_sha": sha or "unknown",
         "relbench_version": importlib.metadata.version("relbench"),
         "torch_version": torch.__version__,
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
@@ -41,15 +43,12 @@ def _meta(args: argparse.Namespace) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--variant", required=True, choices=["D", "C1", "C2", "FIXED", "DIAG"])
+    ap.add_argument("--variant", required=True, choices=["D", "C1"])
     ap.add_argument("--dataset", required=True)
     ap.add_argument("--task", required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--seeds", default=None, help="comma list; runs each in this process")
     ap.add_argument("--n-trials", type=int, default=10)
-    ap.add_argument("--config-json", default=None, help="config dict (JSON) for FIXED/DIAG")
-    ap.add_argument("--patched", action="store_true", help="FIXED: use relgnn-es-patched")
-    ap.add_argument("--diag", action="store_true", help="write per-epoch .diag.jsonl (patched)")
     ap.add_argument("--tag", default=None, help="suffix for the output file")
     ap.add_argument("--out-root", default=os.environ.get("RESULTS", "results_local"))
     ap.add_argument("--force", action="store_true")
@@ -59,7 +58,6 @@ def main(argv: list[str] | None = None) -> int:
     from relarena import discover_models
 
     discover_models()
-    import relgnn_gap.relgnn_patched  # noqa: F401  (registers relgnn-es-patched)
     from relarena.results import summary_to_dataframe
     from relarena.runner import run_experiment
     from relarena_core.registry import registry
@@ -67,22 +65,10 @@ def main(argv: list[str] | None = None) -> int:
 
     from relgnn_gap.configs import relarena_config
 
-    search_space = None
-    n_trials = args.n_trials
     model = "relgnn-es"
-    diag = args.diag or args.variant == "DIAG"
-    if args.variant in ("C1", "C2"):
-        cfg = relarena_config(args.dataset, args.task, with_batch_size=args.variant == "C2")
-        model = "relgnn-es-patched" if args.variant == "C2" else "relgnn-es"
-        search_space, n_trials = SearchSpace(default_overrides=cfg), 0
-    elif args.variant in ("FIXED", "DIAG"):
-        if args.config_json:
-            cfg = json.loads(args.config_json)
-        else:
-            from relarena.models.relgnn.model import _DEFAULT_CONFIG
-
-            cfg = dict(_DEFAULT_CONFIG)
-        model = "relgnn-es-patched" if (args.patched or diag) else "relgnn-es"
+    search_space, n_trials = None, args.n_trials
+    if args.variant == "C1":
+        cfg = relarena_config(args.dataset, args.task)
         search_space, n_trials = SearchSpace(default_overrides=cfg), 0
 
     for seed in seeds:
@@ -92,10 +78,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"skip: {out} exists")
             continue
         out.parent.mkdir(parents=True, exist_ok=True)
-        if diag:
-            diag_path = out.with_suffix(".diag.jsonl")
-            diag_path.unlink(missing_ok=True)
-            os.environ["RELGNN_GAP_DIAG"] = str(diag_path)
         print(f"[run] variant={args.variant} model={model} {args.dataset}/{args.task} "
               f"seed={seed} n_trials={n_trials} tag={args.tag}", flush=True)
         t0 = time.time()

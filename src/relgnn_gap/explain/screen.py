@@ -50,6 +50,7 @@ def main(argv=None) -> int:
     t0 = time.time()
     L = load_checkpoint_model(a.dataset, a.task,
                               drop_relations=DROP_RELATIONS.get((a.dataset, a.task), ()))
+    assert L.load_ok, f"checkpoint did not load cleanly: {L.info}"
     ent, tgt = L.task.entity_table, L.task.target_col
     val, test = S.labelled_table(L, "val"), S.labelled_table(L, "test")
     y_val, y_test = val.df[tgt].to_numpy().astype(int), test.df[tgt].to_numpy().astype(int)

@@ -4,6 +4,7 @@
 #
 #   sbatch --export=ALL,DATASET=rel-f1,TASK=driver-dnf jobs/warm_cache.sbatch
 #
+# site-specific: --account, --partition and --output below
 #SBATCH --job-name=relgnn_warm
 #SBATCH --account=p2026_0086_neu
 #SBATCH --partition=cpu
@@ -14,7 +15,7 @@
 
 set -euo pipefail
 unset APPTAINER_BIND APPTAINER_BINDPATH
-cd "$HOME/relgnn-gap"
+cd "${CODE:-$SLURM_SUBMIT_DIR}"   # submit from the repo root
 source jobs/env.sh
 echo "[$(date -Is)] warming $DATASET ($TASK) on $(hostname)"
 "$ENV_RELARENA/bin/python" -m relarena.models.relgnn.warm_cache \

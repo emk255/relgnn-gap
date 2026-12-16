@@ -1,3 +1,0 @@
-relarena python -m relgnn_gap.inspect_graph --dataset rel-stack --task user-badge --tables posts votes badges users
-relarena python -m relgnn_gap.run --variant FIXED --dataset rel-stack --task user-badge --seed 0 --tag stock_default
-relarena python -m relgnn_gap.run --variant FIXED --dataset rel-stack --task user-badge --seed 0 --patched --diag --tag posttype_cat --config-json '{"channels":128,"num_model_layers":2,"num_heads":8,"aggr":"sum","num_neighbors":128,"subgraph_type":"directional","simplified_MP":false,"lr":0.005,"pin_stypes":"/scratch/kim_elliot_neu/relgnn_gap/stype_variants/rel-stack__user-badge__PostTypeId-cat/stypes.json"}'

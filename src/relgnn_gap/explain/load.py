@@ -127,5 +127,7 @@ def load_checkpoint_model(dataset: str, task_name: str, *, drop_relations=(), ve
                   model_cfg, loader_cfg, device, clamp, report, load_ok, info)
 
 
-# Relations removed from the data since the checkpoints were trained (see NOTES.md).
-DROP_RELATIONS = {("rel-stack", "user-badge"): ("AcceptedAnswerId",)}
+# The rel-stack checkpoints were trained on relbench 1.1.0, where posts.AcceptedAnswerId is a
+# foreign key; relbench 2.x drops that column (time leakage), so its edge-type weights are removed.
+DROP_RELATIONS = {("rel-stack", "user-badge"): ("AcceptedAnswerId",),
+                  ("rel-stack", "user-engagement"): ("AcceptedAnswerId",)}

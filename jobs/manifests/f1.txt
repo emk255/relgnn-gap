@@ -1,5 +1,0 @@
-official_rb1 python -m relgnn_gap.official_eval --dataset rel-f1 --task driver-dnf --label rb1
-official_rb2 python -m relgnn_gap.official_eval --dataset rel-f1 --task driver-dnf --label rb2
-relarena python -m relgnn_gap.eval_checkpoint --dataset rel-f1 --task driver-dnf
-relarena python -m relgnn_gap.run --variant C1 --dataset rel-f1 --task driver-dnf --seed 0
-relarena python -m relgnn_gap.run --variant D --dataset rel-f1 --task driver-dnf --seed 0

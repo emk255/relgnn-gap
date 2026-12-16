@@ -140,53 +140,42 @@ def column_names(model, batch, entity: str) -> dict[str, list[str]]:
     return names
 
 
-@contextlib.contextmanager
-def scaled_gnn_input(model, scale: dict[str, torch.Tensor]):
-    """Replace x_dict entering model.gnn by x_dict[nt] * scale[nt] (for gradients / IG).
-
-    `scale[nt]` broadcasts against [N_nt, C]; it is the leaf to differentiate."""
-    store = {}
-
-    def pre_hook(_mod, args):
-        x_dict, *rest = args
-        store["x"] = {k: v.detach() for k, v in x_dict.items()}
-        new = {k: (v * scale[k] if k in scale else v) for k, v in x_dict.items()}
-        return (new, *rest)
-
-    h = model.gnn.register_forward_pre_hook(pre_hook)
-    try:
-        yield store
-    finally:
-        h.remove()
-
-
-@contextlib.contextmanager
-def scaled_columns(model, scale: dict[str, torch.Tensor]):
-    """Per-column embeddings of table nt multiplied by scale[nt] (shape broadcasting to [N, n_cols, C])."""
-    handles, store = [], {}
-
-    def make_hook(nt):
-        def hook(_mod, _inp, out):
-            x, names = out
-            store[nt] = x.detach()
-            return x * scale[nt], names
-        return hook
-
-    try:
-        for nt in scale:
-            handles.append(model.encoder.encoders[nt].encoder.register_forward_hook(make_hook(nt)))
-        yield store
-    finally:
-        for h in handles:
-            h.remove()
-
-
 def logit(model, batch, entity: str) -> torch.Tensor:
     """Scalar logit of the (single) seed entity."""
     return model(batch, entity).view(-1)[0]
 
 
-def used_edge_types(model, batch) -> list[tuple]:
-    """Edge types present in the batch with at least one edge and consumed by some module."""
+def reachable_edge_types(model, entity: str) -> set[tuple]:
+    """Edge types whose messages can reach the seed table within the model's layers.
+
+    Walks the layers backwards from {entity}. A dim-dim route (s, r, d) matters if d is needed.
+    A dim-fact-dim route writes to dst (from its attention and aggregation edges) and to its
+    fact table src_attn (from the aggregation edges only)."""
+    need, out = {entity}, set()
+    for layer in reversed(list(model.gnn.convs)):
+        new = set(need)
+        for route in layer.convs.keys():
+            if route[0] == "dim-dim":
+                s, r, d = route[1:4]
+                if d in need:
+                    out.add((s, r, d))
+                    new.add(s)
+            else:
+                attn, aggr = tuple(route[1:4]), tuple(route[4:7])
+                if attn[2] in need:
+                    out |= {attn, aggr}
+                    new |= {attn[0], aggr[0]}
+                elif attn[0] in need:
+                    out.add(aggr)
+                    new.add(aggr[0])
+        need = new
+    return out
+
+
+def used_edge_types(model, batch, entity: str | None = None) -> list[tuple]:
+    """Edge types present in the batch with at least one edge, consumed by some module and (when
+    `entity` is given) able to reach the seed: the edges of the computation graph."""
     mods = edge_type_modules(model)
-    return [et for et in batch.edge_types if et in mods and batch[et].edge_index.size(1) > 0]
+    reach = reachable_edge_types(model, entity) if entity else None
+    return [et for et in batch.edge_types if et in mods and batch[et].edge_index.size(1) > 0
+            and (reach is None or et in reach)]

@@ -146,5 +146,24 @@ def sample_subgraphs(L, table, rows: np.ndarray, seed: int):
         yield int(r), batch.to(L.device)
 
 
+def link_index(batch, ets) -> tuple[dict[tuple, torch.Tensor], int]:
+    """Map every directed edge to a foreign-key link id: (A, f2p_x, B)[a, b] and
+    (B, rev_f2p_x, A)[b, a] are the same link (row a references row b)."""
+    keys: dict[tuple, int] = {}
+    out = {}
+    for et in ets:
+        s, rel, d = et
+        ei = batch[et].edge_index.cpu()
+        if rel.startswith("rev_"):
+            canon, a, b = (d, rel[4:], s), ei[1], ei[0]
+        else:
+            canon, a, b = (s, rel, d), ei[0], ei[1]
+        ids = torch.empty(ei.size(1), dtype=torch.long)
+        for j, (x, y) in enumerate(zip(a.tolist(), b.tolist())):
+            ids[j] = keys.setdefault((canon, x, y), len(keys))
+        out[et] = ids
+    return out, len(keys)
+
+
 def n_edges(batch) -> int:
     return int(sum(batch[et].edge_index.size(1) for et in batch.edge_types))

@@ -1,1 +1,1 @@
-"""RelGNN gap decomposition on RelArena-alpha (runs A-E)."""
+"""Reproducing and explaining RelGNN on RelBench (class project: Explaining Relational Deep Learning)."""

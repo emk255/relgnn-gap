@@ -1,8 +1,10 @@
-# Shared paths for every job and build script on aicr. Source, don't execute.
-export ACCOUNT=p2026_0086_neu
-export CODE=${CODE:-$HOME/relgnn-gap}
+# Shared paths for every job and build script. Source, don't execute.
+# ---- site-specific: edit these three for your cluster ----
+export ACCOUNT=p2026_0086_neu                               # SLURM account
 export PROJ=/work/neu/p2026_0086_neu/Elliot/relgnn_gap      # envs, results, logs
 export SCR=/scratch/kim_elliot_neu/relgnn_gap               # data + caches (big)
+# ----------------------------------------------------------
+export CODE=${CODE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}   # this repo
 
 export ENV_RELARENA=$PROJ/envs/relarena                     # uv venv, python 3.11, RelArena lockfile
 export ENV_OFFICIAL_RB1=$PROJ/envs/relgnn_official_rb1      # conda py3.10, relbench 1.1.0 (era of the RelGNN release)

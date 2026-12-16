@@ -1,121 +1,116 @@
-"""Write a job manifest: one line per array task, "<env> <command...>".
+"""Print a job manifest: one line per SLURM array task, "<env> <command...>".
 
-Phases:
-  f1        the F1 milestone (driver-dnf): B_rb1, B_rb2, B', C1 s0, D s0
-  full      every run for every task (B*, B', C1/C2 x3 seeds, D shards s0-4)
-  refit     E refits: needs D shards done; picks best inner-val config of 5 shards
-            (default + 50 sampled) per task and refits it for seeds 0-2
+Phases (run in this order; each later phase reads the outputs of the earlier ones):
+  repro           Table 1: released checkpoint (B_rb1, B_rb2, B') and RelArena training (C1, D)
+  explain_links   link-level explanation runs (base / _pres / _gent per task)
+  explain_rows    row selection + p, p_empty on the stored subgraphs (oracle_subsets.py)
+  explain_routes  route-instance explanation runs on those rows (route_explain.py)
+  stats           sampled-subgraph statistics for Table 3 (explain.screen)
 
-python jobs/manifest.py f1 > jobs/manifests/f1.txt
+  python jobs/manifest.py repro > jobs/manifests/repro.txt
 """
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from relgnn_gap.configs import TASKS  # noqa: E402
+from relgnn_gap.configs import EXPLAIN_TASKS, TASKS  # noqa: E402
 
 M = "python -m relgnn_gap"
+EX = "$RESULTS/EXPLAIN"
+
+# rel-stack: the released checkpoints were trained without this relation (Table 1 footnote).
+DROP = {"rel-stack": " --drop-relation AcceptedAnswerId"}
+
+# Link runs exactly as originally run. Each row's subgraph is sampled after the explainers
+# listed before it, so these lists (incl. explainers the paper does not report) are kept.
+BASE_TOP3_ENG = "random,distance,saliency,ig,occlusion,occlusion_signed,gnnexplainer,gnnexplainer_basic"
+PRES = "random,gnnexplainer_basic,gnnexplainer_pres,gnnexplainer_pres_tied,gnnexplainer_pres_global"
+GENT = "random,gnnexplainer,gnnexplainer_global"
+
+# Per task: extra flags, tag prefix, base explainer list (None = run.py default), link shards,
+# row/route shards.
+EXPLAIN = {
+    ("rel-f1", "driver-dnf"): ("", "", None, 8, 10),
+    ("rel-f1", "driver-top3"): ("--threshold balanced", "bal", BASE_TOP3_ENG, 8, 10),
+    ("rel-stack", "user-engagement"): ("--n 500 --threshold balanced", "bal", BASE_TOP3_ENG, 4, 4),
+}
 
 
-def checkpoint_lines(ds: str, tk: str) -> list[str]:
-    return [
-        f"official_rb1 {M}.official_eval --dataset {ds} --task {tk} --label rb1",
-        f"official_rb2 {M}.official_eval --dataset {ds} --task {tk} --label rb2",
-        f"relarena {M}.eval_checkpoint --dataset {ds} --task {tk}",
-    ]
+def _tag(prefix: str, suffix: str) -> str:
+    return "_".join(t for t in (prefix, suffix) if t)
 
 
-def run_line(variant: str, ds: str, tk: str, seed: int, extra: str = "") -> str:
-    return f"relarena {M}.run --variant {variant} --dataset {ds} --task {tk} --seed {seed} {extra}".strip()
+def gent_dir(ds: str, tk: str) -> str:
+    return f"{EX}/{ds}__{tk}_{_tag(EXPLAIN[(ds, tk)][1], 'gent')}"
 
 
-def phase_f1() -> list[str]:
-    ds, tk = "rel-f1", "driver-dnf"
-    return checkpoint_lines(ds, tk) + [run_line("C1", ds, tk, 0), run_line("D", ds, tk, 0)]
-
-
-def phase_full() -> list[str]:
-    lines = []
+def phase_repro() -> list[str]:
+    lines = [f"official_rb1 {M}.official_eval --dataset rel-f1 --task driver-dnf --label rb1"]
     for ds, tk in TASKS:
-        lines += checkpoint_lines(ds, tk)
-        for s in range(3):
-            lines += [run_line("C1", ds, tk, s), run_line("C2", ds, tk, s)]
-        lines += [run_line("D", ds, tk, s) for s in range(5)]  # D = s0-2; E pools s0-4
-    # user-badge: inner-val ~0.89 for every config but test ~0.61 -> per-epoch log of
-    # loss / val score / prediction distribution in both inner and outer phases.
-    lines.append(run_line("DIAG", "rel-stack", "user-badge", 0))
+        drop = DROP.get(ds, "")
+        lines += [
+            f"official_rb2 {M}.official_eval --dataset {ds} --task {tk} --label rb2{drop}",
+            f"relarena {M}.eval_checkpoint --dataset {ds} --task {tk}{drop}",
+            f"relarena {M}.run --variant C1 --dataset {ds} --task {tk} --seed 0",
+            f"relarena {M}.run --variant D --dataset {ds} --task {tk} --seed 0",
+        ]
     return lines
 
 
-F1_PIN = "/scratch/kim_elliot_neu/relgnn_gap/bprime_graph/rel-f1__driver-dnf/stypes.json"
-
-
-def grid_tag(st: str, bs: int, lr: float, ep: int) -> str:
-    return f"g_st{st}_bs{bs}_lr{lr:g}_ep{ep}"
-
-
-def phase_f1grid() -> list[str]:
-    """Training-recipe isolation on rel-f1/driver-dnf with the authors' model config.
-
-    Factors: column types (R = RelArena's cached random draw, P = pinned to the
-    checkpoint's), batch size, lr, epochs. 16 cells x seeds 0-2, one job per cell.
-    Plus B' under 5 neighbor-sampling seeds.
-    """
-    from relgnn_gap.configs import relarena_config
-
-    ds, tk = "rel-f1", "driver-dnf"
-    lines = [f"relarena {M}.eval_checkpoint --dataset {ds} --task {tk} --force "
-             "--sample-seeds 42,0,1,2,3"]
-    for st in ["R", "P"]:
-        for bs in [512, 256]:
-            for lr in [0.005, 0.001]:
-                for ep in [10, 40]:
-                    cfg = relarena_config(ds, tk, with_batch_size=False)
-                    cfg.update(batch_size=bs, lr=lr, epochs=ep)
-                    if st == "P":
-                        cfg["pin_stypes"] = F1_PIN
-                    cfg_json = json.dumps(cfg, separators=(",", ":"))
-                    lines.append(run_line(
-                        "FIXED", ds, tk, 0,
-                        f"--seeds 0,1,2 --patched --diag --tag {grid_tag(st, bs, lr, ep)} "
-                        f"--config-json '{cfg_json}'"))
-    return lines
-
-
-def phase_refit(results: Path) -> list[str]:
-    import pandas as pd
-
+def phase_explain_links() -> list[str]:
     lines = []
-    for ds, tk in TASKS:
-        files = [results / "D" / f"{ds}__{tk}" / f"seed{s}.csv" for s in range(5)]
-        missing = [f for f in files if not f.exists()]
-        if missing:
-            print(f"# {ds}/{tk}: waiting on {len(missing)} shard(s)", file=sys.stderr)
-            continue
-        df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
-        df = df[df["error"].isna()] if "error" in df else df
-        best = df.loc[df["val_score"].idxmax()]  # all focus tasks are AUROC (higher better)
-        cfg = json.loads(best["config"]) if isinstance(best["config"], str) else best["config"]
-        cfg_json = json.dumps(cfg, separators=(",", ":"))
-        for s in range(3):
-            lines.append(run_line("FIXED", ds, tk, s, f"--tag E50 --config-json '{cfg_json}'"))
+    for ds, tk in EXPLAIN_TASKS:
+        flags, pre, base, shards, _ = EXPLAIN[(ds, tk)]
+        runs = [  # (explainers, tag)
+            (base, pre),
+            (PRES, _tag(pre, "pres")),
+            (GENT, _tag(pre, "gent")),
+        ]
+        for explainers, tag in runs:
+            for s in range(shards):
+                cmd = f"relarena {M}.explain.run --dataset {ds} --task {tk}"
+                cmd += f" {flags}" if flags else ""
+                cmd += f" --explainers {explainers}" if explainers else ""
+                cmd += f" --tag {tag}" if tag else ""
+                cmd += f" --gnnexp-seeds 1,2 --shard {s} --num-shards {shards}"
+                lines.append(cmd)
     return lines
 
+
+def phase_explain_rows() -> list[str]:
+    lines = []
+    for ds, tk in EXPLAIN_TASKS:
+        shards = EXPLAIN[(ds, tk)][4]
+        lines += [f"relarena python analysis/oracle_subsets.py --dataset {ds} --task {tk} "
+                  f"--dir {gent_dir(ds, tk)} --shard {s} --num-shards {shards}" for s in range(shards)]
+    return lines
+
+
+def phase_explain_routes() -> list[str]:
+    lines = []
+    for ds, tk in EXPLAIN_TASKS:
+        shards, g = EXPLAIN[(ds, tk)][4], gent_dir(ds, tk)
+        lines += [f"relarena python analysis/route_explain.py --dataset {ds} --task {tk} --dir {g} "
+                  f"--rows-from {g}_oracle --shard {s} --num-shards {shards}" for s in range(shards)]
+    return lines
+
+
+def phase_stats() -> list[str]:
+    return [f"relarena {M}.explain.screen --dataset {ds} --task {tk}" for ds, tk in TASKS]
+
+
+PHASES = {
+    "repro": phase_repro,
+    "explain_links": phase_explain_links,
+    "explain_rows": phase_explain_rows,
+    "explain_routes": phase_explain_routes,
+    "stats": phase_stats,
+}
 
 if __name__ == "__main__":
-    phase = sys.argv[1]
-    if phase == "f1":
-        out = phase_f1()
-    elif phase == "f1grid":
-        out = phase_f1grid()
-    elif phase == "full":
-        out = phase_full()
-    elif phase == "refit":
-        out = phase_refit(Path(sys.argv[2]))
-    else:
-        raise SystemExit(f"unknown phase {phase}")
-    print("\n".join(out))
+    if len(sys.argv) != 2 or sys.argv[1] not in PHASES:
+        raise SystemExit(f"usage: manifest.py {{{'|'.join(PHASES)}}}")
+    print("\n".join(PHASES[sys.argv[1]]()))

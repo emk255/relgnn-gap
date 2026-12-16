@@ -17,6 +17,11 @@ Each returns an `Explanation`: an importance score per edge instance of every us
                 feat_size * mean(m_c) + feat_ent * mean H(m_c)); Adam, lr 0.01; masks are
                 sigmoid(parameters); only entries that receive gradient are regularized
   gnnexplainer_basic   the same, edge masks only
+  gnnexplainer_global(_basic)   the same with the edge entropy averaged over all edges, not per type
+  gnnexplainer_pres   edge masks only, BCE toward the model's own full-graph probability (preserve
+                      the prediction, no reward for overshoot) instead of toward the label
+  gnnexplainer_pres_tied    the same with one parameter per FK link (both directions tied)
+  gnnexplainer_pres_global  gnnexplainer_pres with the global edge entropy
 """
 
 from __future__ import annotations
@@ -209,48 +214,101 @@ COEFFS = {"edge_size": 0.005, "edge_ent": 1.0, "feat_size": 1.0, "feat_ent": 0.1
 
 
 def explain_gnnexplainer(model, batch, entity, ets, names, *, target: int, epochs: int = 100,
-                         lr: float = 0.01, columns: bool = True, seed: int = 0, **_) -> Explanation:
+                         lr: float = 0.01, columns: bool = True, seed: int = 0, ent_scope: str = "type",
+                         pred_loss: str = "bce", tie_links: bool = False, **_) -> Explanation:
+    """ent_scope="type": edge entropy averaged within each edge type (PyG's hetero GNNExplainer).
+    ent_scope="global": one mean over all active edges, as GNNExplainer on a homogeneous graph; in
+    small edge types the per-type mean lets the entropy pull beat the size penalty, so the random
+    init decides kept vs dropped. The size term is a sum, so it is the same
+    either way.
+    pred_loss="bce": BCE toward the target label (PyG); it rewards masks that push P past the real
+    prediction. pred_loss="preserve": BCE toward the model's own probability on the full graph, so
+    the optimum is p(masked) = p(full) (sufficiency; = model fid- on probability).
+    tie_links: one parameter per foreign-key link, shared by its two directions (f2p and rev_f2p);
+    the size term then counts each link once and per-type entropy groups by link type."""
+    assert ent_scope in ("type", "global"), ent_scope
+    assert pred_loss in ("bce", "preserve"), pred_loss
     t0 = time.time()
     torch.manual_seed(seed)
     dev = batch[entity].seed_time.device
     N = sum(batch[nt].num_nodes for nt in batch.node_types)
     std = torch.nn.init.calculate_gain("relu") * math.sqrt(2.0 / (2 * max(N, 1)))
-    ep = {et: torch.nn.Parameter(torch.randn(batch[et].edge_index.size(1), device=dev) * std) for et in ets}
+    if tie_links:
+        from relgnn_gap.explain.subgraph import link_index
+        lid, n_links = link_index(batch, ets)
+        lid = {et: v.to(dev) for et, v in lid.items()}
+        canon = {et: (et[2], et[1][4:], et[0]) if et[1].startswith("rev_") else et for et in ets}
+        tidx = {c: i for i, c in enumerate(dict.fromkeys(canon.values()))}
+        ltype = torch.zeros(n_links, dtype=torch.long, device=dev)
+        for et in ets:
+            ltype[lid[et]] = tidx[canon[et]]
+        lp = torch.nn.Parameter(torch.randn(n_links, device=dev) * std)
+        eparams = [lp]
+
+        def edge_logits():
+            return {et: lp[lid[et]] for et in ets}
+    else:
+        ep = {et: torch.nn.Parameter(torch.randn(batch[et].edge_index.size(1), device=dev) * std) for et in ets}
+        eparams = list(ep.values())
+
+        def edge_logits():
+            return ep
     cp = ({nt: torch.nn.Parameter(torch.randn(len(c), device=dev) * 0.1) for nt, c in names.items()}
           if columns else {})
-    opt = torch.optim.Adam(list(ep.values()) + list(cp.values()), lr=lr)
-    y = torch.tensor(float(target), device=dev)
-    hard_e = hard_c = None
+    opt = torch.optim.Adam(eparams + list(cp.values()), lr=lr)
+    if pred_loss == "preserve":
+        with torch.no_grad():
+            y = torch.sigmoid(M.logit(model, batch, entity)).detach()
+    else:
+        y = torch.tensor(float(target), device=dev)
+    act_e = hard_c = None
     c = COEFFS
 
     def ent(m):
         return -m * torch.log(m + c["EPS"]) - (1 - m) * torch.log(1 - m + c["EPS"])
 
+    def groups():  # active mask logits, one group per edge type (or link type when tied)
+        if tie_links:
+            return [lp[act_e & (ltype == t)] for t in range(len(tidx))]
+        return [ep[et][act_e[et]] for et in ets]
+
     for i in range(epochs):
         opt.zero_grad()
-        with M.soft_edge_masks(model, ep, batch, apply_sigmoid=True), \
+        with M.soft_edge_masks(model, edge_logits(), batch, apply_sigmoid=True), \
                 M.column_masks(model, cp, apply_sigmoid=True):
             z = M.logit(model, batch, entity)
         loss = F.binary_cross_entropy_with_logits(z, y)
         if i == 0:  # PyG: regularize only entries that can receive gradient
             loss.backward(retain_graph=True)
-            hard_e = {et: (p.grad != 0) for et, p in ep.items()}
+            act_e = (lp.grad != 0) if tie_links else {et: (p.grad != 0) for et, p in ep.items()}
             hard_c = {nt: (p.grad != 0) for nt, p in cp.items()}
             opt.zero_grad()
-        for et, p in ep.items():
-            m = p[hard_e[et]].sigmoid()
-            if m.numel():
+        ms = [g.sigmoid() for g in groups() if g.numel()]
+        if ms and ent_scope == "type":
+            for m in ms:
                 loss = loss + c["edge_size"] * m.sum() + c["edge_ent"] * ent(m).mean()
+        elif ms:
+            m = torch.cat(ms)
+            loss = loss + c["edge_size"] * m.sum() + c["edge_ent"] * ent(m).mean()
         for nt, p in cp.items():
             m = p[hard_c[nt]].sigmoid()
             if m.numel():
                 loss = loss + c["feat_size"] * m.mean() + c["feat_ent"] * ent(m).mean()
         loss.backward()
         opt.step()
-    edge = {et: p.detach().sigmoid() * hard_e[et] for et, p in ep.items()}
+    if tie_links:
+        lm = lp.detach().sigmoid() * act_e
+        edge = {et: lm[lid[et]] for et in ets}
+    else:
+        edge = {et: p.detach().sigmoid() * act_e[et] for et, p in ep.items()}
     col = {nt: p.detach().sigmoid() * hard_c[nt] for nt, p in cp.items()} if columns else None
     return Explanation(_cpu(edge), _cpu(col), time.time() - t0,
-                       {"final_loss": float(loss.detach()), "final_logit": float(z.detach())})
+                       {"final_loss": float(loss.detach()), "final_logit": float(z.detach()),
+                        "target": float(y)})
+
+
+def _gx(**fixed):
+    return lambda *a, **k: explain_gnnexplainer(*a, **dict(k, **fixed))
 
 
 EXPLAINERS = {
@@ -261,5 +319,10 @@ EXPLAINERS = {
     "occlusion": explain_occlusion,
     "occlusion_signed": explain_occlusion_signed,
     "gnnexplainer": explain_gnnexplainer,
-    "gnnexplainer_basic": lambda *a, **k: explain_gnnexplainer(*a, **dict(k, columns=False)),
+    "gnnexplainer_basic": _gx(columns=False),
+    "gnnexplainer_global": _gx(ent_scope="global"),
+    "gnnexplainer_global_basic": _gx(columns=False, ent_scope="global"),
+    "gnnexplainer_pres": _gx(columns=False, pred_loss="preserve"),
+    "gnnexplainer_pres_tied": _gx(columns=False, pred_loss="preserve", tie_links=True),
+    "gnnexplainer_pres_global": _gx(columns=False, pred_loss="preserve", ent_scope="global"),
 }

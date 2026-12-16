@@ -1,7 +1,0 @@
-relarena python -m relgnn_gap.explain.screen --dataset rel-f1 --task driver-top3
-relarena python -m relgnn_gap.explain.screen --dataset rel-f1 --task driver-dnf
-relarena python -m relgnn_gap.explain.screen --dataset rel-trial --task study-outcome
-relarena python -m relgnn_gap.explain.screen --dataset rel-event --task user-repeat
-relarena python -m relgnn_gap.explain.screen --dataset rel-event --task user-ignore
-relarena python -m relgnn_gap.explain.screen --dataset rel-stack --task user-badge
-relarena python -m relgnn_gap.explain.screen --dataset rel-stack --task user-engagement
