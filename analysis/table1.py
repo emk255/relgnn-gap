@@ -1,6 +1,6 @@
 """Table 1: test AUROC of RelGNN, from the run outputs and RelArena's checked-in numbers.
 
-  python analysis/table1.py --results $RESULTS [--latex]
+  python3 analysis/table1.py [--results $RESULTS] [--latex]
 
 Columns -> source (rel-stack runs drop AcceptedAnswerId, hence the _noAcceptedAnswerId dirs):
   RelGNN paper          third_party/relarena/baseline_results/reference_results.csv, model relgnn_MR
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import sys
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -73,7 +74,7 @@ def table(results: Path) -> list[tuple[str, list[str]]]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--results", required=True, help="$RESULTS (or a local copy of it)")
+    ap.add_argument("--results", default=os.environ.get("RESULTS") or str(Path(os.environ.get("PROJ", ROOT / "work")) / "results"))
     ap.add_argument("--latex", action="store_true", help="LaTeX rows instead of markdown")
     a = ap.parse_args(argv)
     results = Path(a.results)

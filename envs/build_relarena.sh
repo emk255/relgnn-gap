@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the RelArena env exactly from its uv.lock (torch 2.13, relbench 2.1.2), then add
-# the PyG sampling wheels it deliberately leaves out. Run on the aicr login node.
+# the PyG sampling wheels it deliberately leaves out. Needs internet and python3 (or uv).
 set -euo pipefail
 source "$(dirname "$0")/../jobs/env.sh"
 
@@ -10,9 +10,8 @@ mkdir -p "$TP"
 [ -d "$TP/relarena" ] || git clone -q https://github.com/PriorLabs/relarena "$TP/relarena"
 git -C "$TP/relarena" fetch -q && git -C "$TP/relarena" checkout -q $RELARENA_COMMIT
 
-module load miniforge3/25.3.0-3
-command -v uv >/dev/null || python -m pip install --user -q uv
 export PATH=$HOME/.local/bin:$PATH
+command -v uv >/dev/null || python3 -m pip install --user -q uv
 cd "$TP/relarena"
 UV_PROJECT_ENVIRONMENT=$ENV_RELARENA uv sync --frozen --all-packages \
   --extra relgnn --extra graphsage --python 3.11

@@ -4,7 +4,7 @@ Code for the report. It does two things:
 1. **Reproduces RelGNN** on four RelBench tasks (Table 1).
 2. **Explains RelGNN with route instances (hyperedges)** instead of FK links, for Occlusion and GNNExplainer (Tables 2 and 5, Figure 2).
 
-Each result has a script that prints it from the run outputs. The runs are SLURM array jobs: each manifest line is `<env> <command>`.
+Each result has a script that prints it from the run outputs. Runs are grouped into phases. Each phase can run on one machine or as a SLURM array.
 
 ## Layout
 
@@ -33,7 +33,8 @@ analysis/
   explain_tables.py     prints Tables 2 and 5 and hyperedge coverage
   case_study.py         prints Figure 2's row
   db_stats.py           Tables 3 and 4
-jobs/   env.sh (paths), manifest.py (job lists), run.sbatch, warm_cache.sbatch, prefetch.sh
+jobs/   env.sh (paths), manifest.py (job lists per phase), run_phase.sh (run a phase locally or on SLURM),
+        run_line.sh, run.sbatch, prefetch.sh (downloads)
 envs/   build scripts and pip freezes for the three envs
 ```
 
@@ -54,75 +55,68 @@ envs/   build scripts and pip freezes for the three envs
   - Table 2's route rows keep the top-k units inside their routes (`<method>[route]`).
   - Table 5 keeps those units' links on the input graph (`<method>[route_proj]`).
 
+## Requirements
+
+- Linux with an NVIDIA GPU. The wheels use CUDA 12.8 or newer.
+- `conda` (e.g. Miniforge) and `python3`. The relarena build installs `uv` if it is missing.
+- Internet access the first time, for packages, RelBench data and the released checkpoints from Hugging Face.
+- A lot of RAM and disk for rel-stack. Building its graph cache used up to 256 GB of RAM on our machine.
+- A SLURM cluster is optional. It only runs the many explanation jobs in parallel.
+
 ## Setup
 
-1. Edit `ACCOUNT`, `PROJ` and `SCR` at the top of `jobs/env.sh`. Then edit the `#SBATCH --account/--partition/--output` lines in `jobs/*.sbatch`.
-2. Build the envs. Each script clones its repo into `third_party/` at a pinned commit (RelGNN `cffdb8b`, relarena `f3a3ab3`). Each uses `module load miniforge3`, which is specific to our cluster.
-   ```bash
-   bash envs/build_relarena.sh     # relarena: torch 2.13, relbench 2.1.2
-   bash envs/build_official.sh     # official_rb1 / official_rb2: authors' stack with relbench 1.1.0 / 2.1.2
-   ```
-3. Fetch data, checkpoints and graph caches. Run this on a node with internet access, once per task:
-   ```bash
-   bash jobs/prefetch.sh rel-f1 driver-dnf --warm      # same for driver-top3
-   bash jobs/prefetch.sh rel-stack user-badge           # same for user-engagement
-   sbatch --export=ALL,DATASET=rel-stack,TASK=user-badge jobs/warm_cache.sbatch   # graph cache, once per dataset
-   ```
+Run everything from the repo root. Envs, data, caches and results all go under `work/`. To put them elsewhere, set `PROJ` (envs, results) or `SCR` (data and caches) before running anything, e.g. `export SCR=/scratch/$USER/relgnn`.
+
+```bash
+bash envs/build_relarena.sh        # env "relarena": clones relarena@f3a3ab3, torch 2.13, relbench 2.1.2
+bash envs/build_official.sh        # envs "official_rb1/rb2": clones RelGNN@cffdb8b, relbench 1.1.0 / 2.1.2
+for t in rel-f1:driver-dnf rel-f1:driver-top3 rel-stack:user-badge rel-stack:user-engagement; do
+  bash jobs/prefetch.sh ${t%:*} ${t#*:} --warm   # data, checkpoint, graph cache
+done
+```
 
 ## Reproduce
 
-Run from the repo root with `jobs/env.sh` sourced. `sub <phase>` writes a manifest and submits it as an array:
-
-```bash
-source jobs/env.sh && mkdir -p jobs/manifests
-sub() { python3 jobs/manifest.py $1 > jobs/manifests/$1.txt
-        sbatch --array=0-$(( $(wc -l < jobs/manifests/$1.txt) - 1 )) --export=ALL,MANIFEST=jobs/manifests/$1.txt jobs/run.sbatch; }
-PY=$ENV_RELARENA/bin/python; X=$RESULTS/EXPLAIN
-RUNS="rel-f1__driver-dnf rel-f1__driver-top3_bal rel-stack__user-engagement_bal"
-```
+`bash jobs/run_phase.sh <phase>` runs a phase's jobs one after another on this machine. To submit them as a SLURM array instead, add `--slurm` and your cluster's sbatch options, e.g. `bash jobs/run_phase.sh explain_links --slurm -A <account> -p <gpu-partition>`. Jobs whose output already exists skip themselves, so rerunning a phase is safe. `python3 jobs/manifest.py <phase>` prints a phase's commands.
 
 **Table 1**
 ```bash
-sub repro                                         # 17 jobs
-python3 analysis/table1.py --results $RESULTS     # add --latex for LaTeX rows
+bash jobs/run_phase.sh repro          # 17 jobs
+python3 analysis/table1.py            # add --latex for LaTeX rows
 ```
 
-| Column | Run | Output |
+| Column | Run | Output in `work/results/` |
 |---|---|---|
 | RelGNN paper | – | `third_party/relarena/baseline_results/reference_results.csv` (`relgnn_MR`) |
-| Authors' eval | `official_eval --label rb2` | `$RESULTS/B_rb2[_noAcceptedAnswerId]/` |
-| RelArena eval | `eval_checkpoint` | `$RESULTS/Bprime[_noAcceptedAnswerId]/` |
-| Authors' config | `run --variant C1 --seed 0` | `$RESULTS/C1/` |
-| Search tuned / default | `run --variant D --seed 0` | `$RESULTS/D/` (the `selected` row / `config_tag=default`) |
+| Authors' eval | `official_eval --label rb2` | `B_rb2[_noAcceptedAnswerId]/` |
+| RelArena eval | `eval_checkpoint` | `Bprime[_noAcceptedAnswerId]/` |
+| Authors' config | `run --variant C1 --seed 0` | `C1/` |
+| Search tuned / default | `run --variant D --seed 0` | `D/` (the `selected` row / `config_tag=default`) |
 | RelArena reported | – | `third_party/relarena/baseline_results/results.csv` (`relgnn-es`, seed 0) |
-| Footnote (relbench 1.1.0) | `official_eval --label rb1` | `$RESULTS/B_rb1/` |
+| Footnote (relbench 1.1.0) | `official_eval --label rb1` | `B_rb1/` |
 
 On rel-stack, the checkpoint loaders drop the weights for `posts.AcceptedAnswerId`, a foreign key that relbench 2.x removed (`--drop-relation AcceptedAnswerId`).
 
-**Tables 2 and 5, coverage.** These run on driver-dnf, driver-top3 and user-engagement. Run them after `repro`: `eval_checkpoint` builds the pinned graph in `$SCR/bprime_graph/` that every explanation job loads.
+**Tables 2 and 5, coverage** (driver-dnf, driver-top3, user-engagement). Run these after `repro`: `eval_checkpoint` builds the pinned graph that every explanation job loads. Outputs go to `work/results/EXPLAIN/`.
 ```bash
-sub explain_links                                 # 60 jobs -> $X/<run>, <run>_pres, <run>_gent
-for r in $RUNS; do $PY analysis/gnnexp_sets.py $X/${r}_gent; done
-sub explain_rows                                  # 24 jobs -> $X/<run>_gent_oracle
-sub explain_routes                                # 24 jobs -> $X/<run>_gent_route
-for r in $RUNS; do $PY analysis/route_compare.py --oracle $X/${r}_gent_oracle \
-                     --typed $X/${r}_pres,$X/$r --route $X/${r}_gent_route; done
-python3 analysis/explain_tables.py --explain $X   # add --latex for LaTeX rows
+bash jobs/run_phase.sh explain_links      # 60 jobs: link runs <run>, <run>_pres, <run>_gent
+bash jobs/run_phase.sh explain_sets       # 3 jobs (CPU): FK links per row
+bash jobs/run_phase.sh explain_rows       # 24 jobs: <run>_gent_oracle
+bash jobs/run_phase.sh explain_routes     # 24 jobs: <run>_gent_route
+bash jobs/run_phase.sh explain_compare    # 3 jobs (CPU): <run>_gent_route/route_compare.txt
+python3 analysis/explain_tables.py        # add --latex for LaTeX rows
 ```
 Keep the link runs' explainer lists and `--gnnexp-seeds 1,2` exactly as `manifest.py` writes them. The lists include methods the paper does not report. Subgraphs are sampled lazily and share torch's global RNG with the explainers, and GNNExplainer reseeds that RNG. So these lists decide which subgraph each row gets. GNNExplainer values can also shift slightly across GPUs.
 
 **Figure 2** (driver-top3, row 229)
 ```bash
-$PY analysis/case_study.py --dataset rel-f1 --task driver-top3 --row 229 --base $X/rel-f1__driver-top3_bal
+source jobs/env.sh && $ENV_RELARENA/bin/python analysis/case_study.py
 ```
 
 **Tables 3 and 4**
 ```bash
-sub stats                                         # Links column: median_edges in $RESULTS/EXPLAIN_SCREEN/<task>/summary.json
-$PY analysis/db_stats.py --tasks rel-f1:driver-dnf,rel-f1:driver-top3,rel-stack:user-badge,rel-stack:user-engagement
+bash jobs/run_phase.sh stats   # Links: median_edges in work/results/EXPLAIN_SCREEN/<task>/summary.json; the rest: work/results/db_stats.json
 ```
-
-**Without SLURM:** run each manifest line yourself with that env's python, with `PYTHONPATH=src` and `jobs/env.sh` sourced. For `official_*` envs, also set `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1`.
 
 ## Appendix D: hard-mask GNNExplainer
 

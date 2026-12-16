@@ -1,7 +1,7 @@
 """Figure 2 / Appendix C: one prediction explained by links and by route instances, as database rows.
 
-  python analysis/case_study.py --dataset rel-f1 --task driver-top3 --row 229 \
-      --base $RESULTS/EXPLAIN/rel-f1__driver-top3_bal
+  python analysis/case_study.py [--dataset rel-f1 --task driver-top3 --row 229] \
+      [--base $RESULTS/EXPLAIN/rel-f1__driver-top3_bal]
 
 --base is the task's base link run; the other runs are found by suffix:
   <base>              link Occlusion (masks + fidelity)
@@ -17,6 +17,7 @@ hyperedges as database rows.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -76,11 +77,13 @@ def main(argv=None) -> int:
     ap.add_argument("--dataset", default="rel-f1")
     ap.add_argument("--task", default="driver-top3")
     ap.add_argument("--row", type=int, default=229)
-    ap.add_argument("--base", required=True, help="base link run dir, e.g. $RESULTS/EXPLAIN/rel-f1__driver-top3_bal")
+    ap.add_argument("--base", default=None, help="base link run dir (default $RESULTS/EXPLAIN/rel-f1__driver-top3_bal)")
     ap.add_argument("--n-links", type=int, default=10)
     ap.add_argument("--n-routes", type=int, default=5)
     a = ap.parse_args(argv)
-    base, r = Path(a.base), a.row
+    results = Path(os.environ.get("RESULTS")
+                   or Path(os.environ.get("PROJ", Path(__file__).resolve().parents[1] / "work")) / "results")
+    base, r = Path(a.base) if a.base else results / "EXPLAIN" / "rel-f1__driver-top3_bal", a.row
     run = lambda sfx: base.parent / f"{base.name}{sfx}"  # noqa: E731
 
     o = pd.concat([pd.read_csv(x) for x in sorted(run("_gent_oracle").glob("oracle_s*.csv"))])

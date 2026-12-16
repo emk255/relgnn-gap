@@ -5,3 +5,5 @@ results_local/
 .DS_Store
 .claude/settings.local.json
 jobs/manifests/
+work/
+slurm-*.out

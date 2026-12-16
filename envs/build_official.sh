@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the official-RelGNN envs: the README's stack (py3.10, pytorch-frame 0.2.3,
 # sentence-transformers 3.3.1, scikit-learn 1.5.2), with torch bumped to 2.8+cu128 because
-# the RTX Pro 6000 / B200 (Blackwell) GPUs need >= cu128. Two copies differ only in relbench:
+# Blackwell GPUs (RTX Pro 6000 / B200) need >= cu128. Two copies differ only in relbench:
 #   rb1 = relbench 1.1.0 (contemporary with the checkpoints)  -> should reproduce paper numbers
 #   rb2 = relbench 2.1.2 (RelArena's pinned data version)      -> run B
 set -euo pipefail
@@ -13,7 +13,7 @@ mkdir -p "$TP"
 [ -d "$TP/RelGNN" ] || git clone -q https://github.com/snap-stanford/RelGNN "$TP/RelGNN"
 git -C "$TP/RelGNN" fetch -q && git -C "$TP/RelGNN" checkout -q $RELGNN_COMMIT
 
-module load miniforge3/25.3.0-3
+command -v conda >/dev/null || { echo "conda not found: install Miniforge (or load your cluster's conda module)"; exit 1; }
 mkdir -p "$CODE/envs/lock"
 for tag in rb1 rb2; do
   prefix=$PROJ/envs/relgnn_official_$tag

@@ -1,7 +1,7 @@
 #!/bin/bash
-# Login-node prefetch (network needed): RelBench DB + task for both relbench versions,
-# the GloVe sentence-transformer, the released RelGNN checkpoints, and (for small
-# datasets only) RelArena's RelGNN graph cache. Large datasets warm via warm_cache.sbatch.
+# Download (internet needed) the RelBench DB + task for both relbench versions, the GloVe
+# sentence-transformer and the released RelGNN checkpoint; with --warm, also build RelArena's
+# RelGNN graph cache (shared by the dataset's tasks; rel-stack needs a lot of RAM, we used 256 GB).
 #
 #   bash jobs/prefetch.sh rel-f1 driver-dnf [--warm]
 set -euo pipefail

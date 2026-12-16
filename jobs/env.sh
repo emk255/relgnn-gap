@@ -1,10 +1,9 @@
-# Shared paths for every job and build script. Source, don't execute.
-# ---- site-specific: edit these three for your cluster ----
-export ACCOUNT=p2026_0086_neu                               # SLURM account
-export PROJ=/work/neu/p2026_0086_neu/Elliot/relgnn_gap      # envs, results, logs
-export SCR=/scratch/kim_elliot_neu/relgnn_gap               # data + caches (big)
-# ----------------------------------------------------------
-export CODE=${CODE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}   # this repo
+# Paths for every script. Source it from the repo root; don't execute it.
+# Everything defaults to ./work. Set PROJ (envs, results) or SCR (data, checkpoints, graph
+# caches; large) before sourcing to put them elsewhere, e.g. on a scratch disk.
+export CODE=${CODE:-$(cd "$(dirname "${BASH_SOURCE[0]:-$PWD/jobs/env.sh}")/.." && pwd)}   # this repo
+export PROJ=${PROJ:-$CODE/work}
+export SCR=${SCR:-$PROJ/cache}
 
 export ENV_RELARENA=$PROJ/envs/relarena                     # uv venv, python 3.11, RelArena lockfile
 export ENV_OFFICIAL_RB1=$PROJ/envs/relgnn_official_rb1      # conda py3.10, relbench 1.1.0 (era of the RelGNN release)
@@ -21,4 +20,4 @@ export UV_CACHE_DIR=$SCR/uv_cache
 export PIP_CACHE_DIR=$SCR/pip_cache
 export RESULTS=$PROJ/results
 export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8}
-mkdir -p "$PROJ/envs" "$PROJ/_slurm" "$RESULTS" "$RELARENA_CACHE_DIR" "$XDG_CACHE_HOME" "$HF_HOME"
+mkdir -p "$PROJ/envs" "$RESULTS" "$RELARENA_CACHE_DIR" "$XDG_CACHE_HOME" "$HF_HOME"

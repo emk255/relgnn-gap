@@ -1,13 +1,15 @@
-"""Print a job manifest: one line per SLURM array task, "<env> <command...>".
+"""Print a job manifest: one job per line, "<env> <command...>" (run with jobs/run_phase.sh).
 
 Phases (run in this order; each later phase reads the outputs of the earlier ones):
-  repro           Table 1: released checkpoint (B_rb1, B_rb2, B') and RelArena training (C1, D)
-  explain_links   link-level explanation runs (base / _pres / _gent per task)
-  explain_rows    row selection + p, p_empty on the stored subgraphs (oracle_subsets.py)
-  explain_routes  route-instance explanation runs on those rows (route_explain.py)
-  stats           sampled-subgraph statistics for Table 3 (explain.screen)
+  repro            Table 1: released checkpoint (B_rb1, B_rb2, B') and RelArena training (C1, D)
+  explain_links    link-level explanation runs (base / _pres / _gent per task)
+  explain_sets     FK links per row on the stored subgraphs (gnnexp_sets.py; CPU)
+  explain_rows     row selection + p, p_empty on the stored subgraphs (oracle_subsets.py)
+  explain_routes   route-instance explanation runs on those rows (route_explain.py)
+  explain_compare  U per method and k -> <run>_gent_route/route_compare.txt (route_compare.py; CPU)
+  stats            Tables 3/4: sampled-subgraph sizes (explain.screen) and database stats (db_stats.py)
 
-  python jobs/manifest.py repro > jobs/manifests/repro.txt
+  python3 jobs/manifest.py repro > jobs/manifests/repro.txt
 """
 
 from __future__ import annotations
@@ -41,6 +43,11 @@ EXPLAIN = {
 
 def _tag(prefix: str, suffix: str) -> str:
     return "_".join(t for t in (prefix, suffix) if t)
+
+
+def base_dir(ds: str, tk: str) -> str:
+    pre = EXPLAIN[(ds, tk)][1]
+    return f"{EX}/{ds}__{tk}" + (f"_{pre}" if pre else "")
 
 
 def gent_dir(ds: str, tk: str) -> str:
@@ -98,15 +105,32 @@ def phase_explain_routes() -> list[str]:
     return lines
 
 
+def phase_explain_sets() -> list[str]:
+    return [f"relarena python analysis/gnnexp_sets.py {gent_dir(ds, tk)}" for ds, tk in EXPLAIN_TASKS]
+
+
+def phase_explain_compare() -> list[str]:
+    lines = []
+    for ds, tk in EXPLAIN_TASKS:
+        b, g = base_dir(ds, tk), gent_dir(ds, tk)
+        lines.append(f"relarena python analysis/route_compare.py --oracle {g}_oracle "
+                     f"--typed {b}_pres,{b} --route {g}_route")
+    return lines
+
+
 def phase_stats() -> list[str]:
-    return [f"relarena {M}.explain.screen --dataset {ds} --task {tk}" for ds, tk in TASKS]
+    tasks = ",".join(f"{ds}:{tk}" for ds, tk in TASKS)
+    return [f"relarena {M}.explain.screen --dataset {ds} --task {tk}" for ds, tk in TASKS] + [
+        f"relarena python analysis/db_stats.py --tasks {tasks} --out $RESULTS/db_stats.json"]
 
 
 PHASES = {
     "repro": phase_repro,
     "explain_links": phase_explain_links,
+    "explain_sets": phase_explain_sets,
     "explain_rows": phase_explain_rows,
     "explain_routes": phase_explain_routes,
+    "explain_compare": phase_explain_compare,
     "stats": phase_stats,
 }
 

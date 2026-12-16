@@ -1,6 +1,6 @@
 """Tables 2 and 5 and the hyperedge coverage numbers, read from the three route_compare.txt files.
 
-  python analysis/explain_tables.py --explain $RESULTS/EXPLAIN [--latex]
+  python3 analysis/explain_tables.py [--explain $RESULTS/EXPLAIN] [--latex]
 
 For each task, reads <explain>/<run>_gent_route/route_compare.txt (or <explain>/<run>_gent_route.txt).
 Values are U at k = 5 / 10, from the section "rows where links matter: mean share of the links'
@@ -14,10 +14,11 @@ Coverage: median distinct FK links covered by the top-k hyperedges (n_links_cov)
 from __future__ import annotations
 
 import argparse
-import re
+import os
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
 TASKS = [("driver-dnf", "rel-f1__driver-dnf_gent_route"),
          ("driver-top3", "rel-f1__driver-top3_bal_gent_route"),
          ("user-engagement", "rel-stack__user-engagement_bal_gent_route")]
@@ -77,7 +78,9 @@ def read(explain: Path, run: str) -> str | None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--explain", required=True, help="$RESULTS/EXPLAIN (or a folder of <run>.txt copies)")
+    ap.add_argument("--explain", default=str(Path(os.environ.get("RESULTS") or Path(os.environ.get("PROJ", ROOT / "work")) / "results")
+                                 / "EXPLAIN"),
+                    help="$RESULTS/EXPLAIN (or a folder of <run>.txt copies)")
     ap.add_argument("--latex", action="store_true")
     a = ap.parse_args(argv)
     texts = {t: read(Path(a.explain), run) for t, run in TASKS}
